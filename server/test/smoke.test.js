@@ -7,8 +7,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import request from "supertest";
 import { bootTestServer } from "./helpers/server.js";
+import { bootstrap } from "../src/index.js";
 
 test("server boots and answers GET /api/v1/health", async (t) => {
   const { app, cleanup } = await bootTestServer();
@@ -27,4 +32,35 @@ test("root endpoint reports name and version", async (t) => {
   assert.equal(res.status, 200);
   assert.equal(res.body.name, "AiGovOps Beacon");
   assert.match(res.body.version, /^\d+\.\d+\.\d+$/);
+});
+
+test("bootstrap rejects when the configured port is already in use", async (t) => {
+  const blocker = net.createServer();
+  await new Promise((resolve, reject) => {
+    blocker.once("error", reject);
+    blocker.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = blocker.address();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "beacon-bind-test-"));
+  const saved = {
+    BEACON_DATA_DIR: process.env.BEACON_DATA_DIR,
+    BEACON_HOST: process.env.BEACON_HOST,
+    BEACON_PORT: process.env.BEACON_PORT,
+    BEACON_NO_LISTEN: process.env.BEACON_NO_LISTEN,
+  };
+  t.after(async () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await new Promise((resolve) => blocker.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  process.env.BEACON_DATA_DIR = dataDir;
+  process.env.BEACON_HOST = "127.0.0.1";
+  process.env.BEACON_PORT = String(port);
+  delete process.env.BEACON_NO_LISTEN;
+
+  await assert.rejects(() => bootstrap(), { code: "EADDRINUSE" });
 });
