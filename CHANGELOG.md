@@ -34,6 +34,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 - README **Testing** and **API** sections; `CONTRIBUTING.md` **Testing
   expectations** describing what each pyramid layer expects from a PR.
 
+### Changed
+
+- **Package description** in `pyproject.toml` now says Beacon targets OVERT 1.1
+  conformance, matching the README, instead of calling it "OVERT 1.0–conformant".
+  Registration is still pending, so the package makes no conformance claim.
+
 ### Fixed
 
 - `server/src/services/checklists.js`: `countItems` iterated a generator with
