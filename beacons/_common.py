@@ -21,8 +21,10 @@ from __future__ import annotations
 import base64
 import datetime as _dt
 import hashlib
+import hmac
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -33,6 +35,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
+
+from src import key_custody
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -56,24 +60,13 @@ def _ensure_dirs() -> None:
 
 def load_or_create_keypair() -> tuple[Ed25519PrivateKey, Ed25519PublicKey]:
     """Load Ed25519 keypair from ~/.beacon/keys/, generating it if missing."""
+    secret = key_custody.passphrase()
     _ensure_dirs()
     if PRIVATE_KEY_PATH.exists():
-        priv_bytes = PRIVATE_KEY_PATH.read_bytes()
-        priv = serialization.load_pem_private_key(priv_bytes, password=None)
-        assert isinstance(priv, Ed25519PrivateKey)
+        priv = key_custody.load_private_key(PRIVATE_KEY_PATH, secret)
     else:
         priv = Ed25519PrivateKey.generate()
-        PRIVATE_KEY_PATH.write_bytes(
-            priv.private_bytes(
-                encoding=serialization.Encoding.PEM,
-                format=serialization.PrivateFormat.PKCS8,
-                encryption_algorithm=serialization.NoEncryption(),
-            )
-        )
-        try:
-            PRIVATE_KEY_PATH.chmod(0o600)
-        except OSError:
-            pass
+        key_custody.store_private_key(PRIVATE_KEY_PATH, priv, secret)
     pub = priv.public_key()
     if not PUBLIC_KEY_PATH.exists():
         PUBLIC_KEY_PATH.write_bytes(
@@ -204,6 +197,13 @@ def sha256_hex(data: bytes | str) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def _content_commitment(field: str, content: bytes) -> str:
+    key = os.environ.get("BEACON_COMMITMENT_KEY_HEX", "")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        raise ValueError("BEACON_COMMITMENT_KEY_HEX must contain a 32-byte hexadecimal deployer key")
+    return hmac.new(bytes.fromhex(key), field.encode() + b"\0" + content, "sha256").hexdigest()
+
+
 def sign_receipt(payload: dict[str, Any]) -> dict[str, Any]:
     """Add a `signature` block. Mutates and returns `payload`."""
     priv, pub = load_or_create_keypair()
@@ -281,14 +281,15 @@ def make_receipt(
         "model": model,
         "version": version,
         "prompt": None,
-        "prompt_hash": sha256_hex(""),
+        "commitment_scheme": "hmac-sha256",
+        "prompt_hash": _content_commitment("prompt", b""),
         "result": None,
-        "result_hash": sha256_hex(""),
+        "result_hash": _content_commitment("result", b""),
         "event_type": event_type,
         "environment": environment,
         "subject": subject,
         "action": action,
-        "evidence_sha256": sha256_hex(evidence_canonical),
+        "evidence_sha256": _content_commitment("evidence", evidence_canonical),
         "evidence_meta": evidence,  # metadata only — no payloads
     }
     if parent_receipt_id:

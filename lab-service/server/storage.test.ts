@@ -43,7 +43,6 @@ before(() => {
     ein: "99-0000001",
     keyFingerprint: "ed25519:4fbee7bb7d23998a",
     signingPublicKey: "MCowBQYDK2VwAyEAKHFZvOQ0VTgx40tPNr2245DH2n3qBSufnZb79ntupfI=",
-    signingPrivateKey: "test-private-key",
     createdAt: now(),
   }).onConflictDoNothing().run();
 });

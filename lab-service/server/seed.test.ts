@@ -12,10 +12,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadTenantKey } from "./tenantKeys.js";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lab-seed-test-"));
 process.env.BEACON_DATA_DIR = TMP;
 process.env.BEACON_DB_PATH = path.join(TMP, "seed.db");
+process.env.BEACON_KEYSTORE_PASSPHRASE = "synthetic-lab-test-passphrase";
 
 const { storage, db, _internal } = await import("./storage.js");
 const { bootstrap, TENANT_SEEDS, reseedTenantInventory, migrateSeedOwnerEmails } = await import("./seed.js");
@@ -65,7 +67,7 @@ test("bootstrap seeds both tenants, with distinct keys and matching fingerprints
     ["aigovops-foundation", "beacon-foundation-inc"],
   );
   const [a, b] = list;
-  assert.notEqual(a.signingPrivateKey, b.signingPrivateKey, "each tenant must have its OWN key");
+  assert.notEqual(a.signingPublicKey, b.signingPublicKey, "each tenant must have its OWN key");
   for (const t of list) {
     assert.match(t.keyFingerprint, /^ed25519:[0-9a-f]{16}$/);
     assert.ok(t.signingPublicKey.startsWith("MCowBQYDK2VwAyEA"), "SPKI DER base64, as the live service stored");
@@ -81,7 +83,8 @@ test("bootstrap NEVER re-keys an existing tenant", () => {
   bootstrap("something-else");
   const after = storage.getTenant("aigovops-foundation")!;
   assert.equal(after.keyFingerprint, before.keyFingerprint);
-  assert.equal(after.signingPrivateKey, before.signingPrivateKey);
+  assert.equal(after.signingPublicKey, before.signingPublicKey);
+  assert.equal(loadTenantKey(after.id, after.signingPublicKey).asymmetricKeyType, "ed25519");
 });
 
 test("bootstrap does NOT undo an admin password rotation", () => {

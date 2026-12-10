@@ -43,6 +43,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from src import beacon_verify, key_custody
+
 try:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -121,45 +123,63 @@ def init_keys(force: bool = False) -> dict:
     if PRIVATE_KEY_PATH.exists() and not force:
         raise SystemExit(
             f"Refusing to overwrite existing key at {PRIVATE_KEY_PATH}. "
-            "Pass --force to regenerate (this BREAKS the existing chain — "
-            "you must archive the prior log first)."
+            "Pass --force to record a signed rotation."
         )
 
+    secret = key_custody.passphrase()
     priv = Ed25519PrivateKey.generate()
     pub = priv.public_key()
 
-    priv_pem = priv.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    )
     pub_pem = pub.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     )
 
-    PRIVATE_KEY_PATH.write_bytes(priv_pem)
-    PRIVATE_KEY_PATH.chmod(0o600)
-    PUBLIC_KEY_PATH.write_bytes(pub_pem)
-
     fp = fingerprint_of(pub)
+    private_path = PRIVATE_KEY_PATH
+    if PRIVATE_KEY_PATH.exists():
+        existing = read_log()
+        old_key = load_private_key(existing)
+        private_path = _rotated_key_path(pub)
+        key_custody.store_private_key(private_path, priv, secret)
+        raw = pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        _append_entry(existing, old_key, action="key.rotated", user="audit-log",
+                      user_email="", prompt="Rotate Foundation log key", result=b64u(raw))
+    else:
+        if LOG_PATH.exists() and LOG_PATH.stat().st_size:
+            raise ValueError("Cannot initialize over an existing Foundation log without its enrolled key")
+        key_custody.store_private_key(private_path, priv, secret)
+        PUBLIC_KEY_PATH.write_bytes(pub_pem)
+
     return {
-        "private_key": str(PRIVATE_KEY_PATH),
+        "private_key": str(private_path),
         "public_key": str(PUBLIC_KEY_PATH),
         "fingerprint": fp,
     }
 
 
-def load_private_key() -> Ed25519PrivateKey:
+def _rotated_key_path(pub: Ed25519PublicKey) -> Path:
+    return KEYS_DIR / f"private-key-{fingerprint_of(pub)}.pem"
+
+
+def load_private_key(entries: list[dict] | None = None) -> Ed25519PrivateKey:
     if not PRIVATE_KEY_PATH.exists():
         raise SystemExit(
             f"Private key not found at {PRIVATE_KEY_PATH}. "
             "Run: python -m src.audit_log init-keys"
         )
-    pem = PRIVATE_KEY_PATH.read_bytes()
-    key = serialization.load_pem_private_key(pem, password=None)
-    if not isinstance(key, Ed25519PrivateKey):
-        raise SystemExit("Private key is not Ed25519.")
+    entries = read_log() if entries is None else entries
+    pub = load_public_key()
+    path = PRIVATE_KEY_PATH
+    if any(entry.get("action") == "key.rotated" for entry in entries):
+        report = beacon_verify._verify_foundation(entries, public_key_path=PUBLIC_KEY_PATH)
+        if not report["ok"]:
+            raise ValueError("Cannot sign after an invalid Foundation audit-log rotation")
+        pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(report["active_public_key_hex"]))
+        path = _rotated_key_path(pub)
+    key = key_custody.load_private_key(path, key_custody.passphrase())
+    if fingerprint_of(key.public_key()) != fingerprint_of(pub):
+        raise ValueError("Foundation audit-log signing key does not match the enrolled key")
     return key
 
 
@@ -216,6 +236,17 @@ def hash_of_canonical(entry: dict) -> tuple[str, bytes]:
 
 
 def append_entry(
+    **fields: Any,
+) -> dict:
+    if fields.get("action") == "key.rotated":
+        raise ValueError("Use init-keys --force to rotate the Foundation log key")
+    existing = read_log()
+    return _append_entry(existing, load_private_key(existing), **fields)
+
+
+def _append_entry(
+    existing: list[dict],
+    priv: Ed25519PrivateKey,
     *,
     action: str,
     user: str,
@@ -230,11 +261,9 @@ def append_entry(
 ) -> dict:
     """Append one signed entry. Returns the entry as written."""
     AUDIT_DIR.mkdir(parents=True, exist_ok=True)
-    existing = read_log()
     seq = (existing[-1]["seq"] + 1) if existing else 1
     prev = existing[-1]["entry_sha256"] if existing else GENESIS
 
-    priv = load_private_key()
     pub = priv.public_key()
     fp = fingerprint_of(pub)
 
@@ -277,39 +306,14 @@ def verify(strict: bool = True) -> dict:
     if not entries:
         return {"ok": True, "count": 0, "message": "Empty log."}
 
-    pub = load_public_key()
-
-    errors: list[str] = []
-    prev = GENESIS
-
-    for i, entry in enumerate(entries):
-        expected_seq = i + 1
-        if entry.get("seq") != expected_seq:
-            errors.append(f"seq mismatch at index {i}: got {entry.get('seq')}, want {expected_seq}")
-
-        if entry.get("prev_entry_sha256") != prev:
-            errors.append(
-                f"chain break at seq {entry.get('seq')}: "
-                f"prev_entry_sha256={entry.get('prev_entry_sha256')!r}, expected {prev!r}"
-            )
-
-        digest, cbytes = hash_of_canonical(entry)
-        if digest != entry.get("entry_sha256"):
-            errors.append(f"hash mismatch at seq {entry.get('seq')}")
-
-        try:
-            sig = base64.urlsafe_b64decode(entry["signature_ed25519"] + "==")
-            pub.verify(sig, cbytes)
-        except Exception as e:
-            errors.append(f"signature failure at seq {entry.get('seq')}: {e}")
-
-        prev = entry.get("entry_sha256", GENESIS)
-
+    report = beacon_verify._verify_foundation(entries, public_key_path=PUBLIC_KEY_PATH)
+    errors = report["errors"]
     if errors and strict:
         for e in errors:
             print(f"  ! {e}", file=sys.stderr)
         return {"ok": False, "count": len(entries), "errors": errors}
 
+    pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(report["active_public_key_hex"]))
     return {"ok": True, "count": len(entries), "fingerprint": fingerprint_of(pub)}
 
 
@@ -358,7 +362,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("init-keys", help="Generate a new Ed25519 keypair")
-    sp.add_argument("--force", action="store_true", help="Overwrite existing keys")
+    sp.add_argument("--force", action="store_true", help="Rotate the key with a signed audit-log entry")
     sp.set_defaults(func=_cmd_init_keys)
 
     sp = sub.add_parser("append", help="Append a signed entry")

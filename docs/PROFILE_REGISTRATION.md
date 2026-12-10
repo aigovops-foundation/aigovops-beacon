@@ -7,17 +7,17 @@ This document tracks Beacon's registration as an OVERT Protocol Profile under th
 | Field | Value |
 |---|---|
 | **Profile name** | `aigovops-beacon.v1` |
-| **Implements** | OVERT 1.0 |
+| **Role** | A producer and verifier of records in the OVERT evidence format (OVERT 1.1); profile registration pending |
 | **Steward of OVERT** | [Glacis Technologies, Inc](https://www.glacis.io/) |
 | **Implementer** | AiGovOps Foundation (501(c)(6)) |
-| **Target conformance** | AAL-1 (self-declared) at registration; roadmap to AAL-2 with an Independent Attestation Provider |
+| **Assurance target** | AAL-1 (self-declared; profile registration pending; no review circle has assessed it). An Independent Attestation Provider (IAP) is an AAL-4 requirement. |
 | **Scope designators** | Discovery · Inventory · Transaction tracking · Checklist evaluation · Policy-as-code emission · Auditor bundle |
 | **Patent covenant** | Royalty-free under overt.is/ipr-policy |
 | **License** | Apache 2.0 |
 
 ## OVERT envelope mapping
 
-Beacon receipts (see [`RECEIPT_SCHEMA.md`](RECEIPT_SCHEMA.md)) are the wire format for an OVERT attestation envelope. Profile-specific extensions are tagged `[profile]` in the schema. Required envelope fields conform to OVERT 1.0 §Architecture.
+Beacon receipts (see [`RECEIPT_SCHEMA.md`](RECEIPT_SCHEMA.md)) map to the OVERT evidence format. Profile-specific extensions are tagged `[profile]` in the schema.
 
 See [`crosswalks/overt-mapping.yaml`](../crosswalks/overt-mapping.yaml) for the full mapping of Beacon controls to OVERT's six governance domains (Govern · Identify · Protect · Attest · Measure · Respond).
 
@@ -27,16 +27,15 @@ See [`crosswalks/overt-mapping.yaml`](../crosswalks/overt-mapping.yaml) for the 
 |---|---|---|---|
 | 1. Public intent to register | ✅ Declared (this document) | AiGovOps Foundation | May 2026 |
 | 2. Steward sign-off on profile metadata | ⏳ Pending | Glacis (Joe Braidwood) | To be confirmed on the call of 14 May 2026 |
-| 3. Self-declared AAL-1 conformance review | ⏳ Pending | Review circle | Awaiting review circle formation |
+| 3. Review of self-declared AAL-1 target | ⏳ Pending | Review circle | Awaiting review circle formation |
 | 4. Submission to OVERT Protocol Profile registry | ⏳ Pending | AiGovOps Foundation | After step 3 |
 | 5. Public listing in registry | ⏳ Pending | OVERT registry maintainer (Glacis) | Co-announcement planned |
-| 6. AAL-2 roadmap with IAP | 📅 Planned | Review circle + IAP TBD | 6–12 month horizon |
 
 ## What we are asking the steward to confirm
 
 1. The proposed profile name (`aigovops-beacon.v1`).
 2. The scope designators.
-3. The target conformance level at registration (AAL-1 self-declared).
+3. The self-declared AAL-1 target.
 4. The submission procedure and timeline.
 5. The co-announcement plan.
 

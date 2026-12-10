@@ -23,7 +23,7 @@ import crypto from "node:crypto";
 import nacl from "tweetnacl";
 import { createExportService } from "../../src/services/export.js";
 import { canonicalize } from "../../src/lib/canonical.js";
-import { sign } from "../../src/services/keys.js";
+import { loadOrCreateActiveKey, sign, verify } from "../../src/services/keys.js";
 
 function sha256Hex(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
@@ -222,6 +222,45 @@ test("a receipt naming an unknown key fails when other keys are present", () => 
   const out = createExportService({ config, db, activeKey: key }).build({});
   assert.equal(out.verification.receipts_failed, 1);
   assert.deepEqual(out.verification.failures, ["01JORPHAN"]);
+});
+
+test("export rejects unknown fingerprints and empty canonical form even with one key", () => {
+  const key = freshKey();
+  const badKey = signedReceipt(key, { id: "unknown-key" });
+  badKey.signature.key_fpr = "unknown";
+  const badCanonical = signedReceipt(key, { id: "empty-canonical-form" });
+  badCanonical.signature.canonical_form = "";
+  const { config, db } = makeFixture({
+    keys: [key],
+    receiptsByDay: { "2026-07-30": [badKey, badCanonical] },
+  });
+  const output = createExportService({ config, db, activeKey: key }).build({});
+  assert.deepEqual(output.verification.failures, ["unknown-key", "empty-canonical-form"]);
+  const manifest = fs.readFileSync(path.join(output.bundle_path, "manifest.json"));
+  const signature = fs.readFileSync(path.join(output.bundle_path, "manifest.sig"), "utf8").trim();
+  assert.equal(JSON.parse(manifest).manifest_signature, "Ed25519");
+  assert.ok(verify(key.publicKey, manifest, signature));
+  assert.ok(!verify(key.publicKey, Buffer.concat([manifest, Buffer.from(" ")]), signature));
+});
+
+test("key migration preserves the signer and removes plaintext JSON", async (t) => {
+  const key = freshKey();
+  const { config, dataDir } = makeFixture({ keys: [key], receiptsByDay: {} });
+  const previous = process.env.BEACON_KEYSTORE_PASSPHRASE;
+  t.after(() => {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.BEACON_KEYSTORE_PASSPHRASE;
+    else process.env.BEACON_KEYSTORE_PASSPHRASE = previous;
+  });
+  delete process.env.BEACON_KEYSTORE_PASSPHRASE;
+  await assert.rejects(loadOrCreateActiveKey(config), /BEACON_KEYSTORE_PASSPHRASE/);
+  process.env.BEACON_KEYSTORE_PASSPHRASE = "synthetic-migration-test-passphrase";
+  const migrated = await loadOrCreateActiveKey(config);
+  const stem = path.join(dataDir, "keys", `ed25519-${key.fingerprint}`);
+  assert.deepEqual(migrated.publicKey, key.publicKey);
+  assert.equal(JSON.parse(fs.readFileSync(stem + ".json")).secretKeyHex, undefined);
+  assert.match(fs.readFileSync(stem + ".pem", "utf8"), /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  assert.ok(verify(key.publicKey, Buffer.from("evidence"), sign(migrated.secretKey, Buffer.from("evidence"))));
 });
 
 test("the bundle carries the verifier and VERIFY.md names the command", () => {
