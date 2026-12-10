@@ -37,7 +37,7 @@ const DEFAULT_RATE_LIMIT = 30;
 
 const state = {
   policy: null,
-  recent: [], // {ts, host, source, sig} — last 100 for popup
+  recent: [], // {ts, host, source, sig, signature_status} — last 100 for popup
   counter: 0,
   rateBuckets: new Map(), // tabId -> { count, windowStart }
 };
@@ -161,7 +161,13 @@ async function emitReceipt({ hostname, source, tabId }) {
     payload.signature_status = "unsigned";
   }
 
-  state.recent.unshift({ ts: payload.ts, host: hostname, source: payload.source, sig: payload.sig });
+  state.recent.unshift({
+    ts: payload.ts,
+    host: hostname,
+    source: payload.source,
+    sig: payload.sig,
+    signature_status: payload.signature_status,
+  });
   if (state.recent.length > 100) state.recent.length = 100;
   await chrome.storage.local.set({ recent: state.recent });
 
