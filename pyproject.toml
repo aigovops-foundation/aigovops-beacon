@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aigovops-beacon"
 version = "0.1.0"
-description = "OVERT 1.0–conformant runtime that produces signed, verifiable receipts of every AI decision."
+description = "Runtime that targets OVERT 1.1 conformance and produces signed, verifiable receipts of AI decisions."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
