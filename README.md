@@ -6,9 +6,9 @@
 
 <p align="center">
   <strong>From shadow AI to verifiable evidence — in one afternoon.</strong><br/>
-  An <a href="https://www.aigovops-foundation.com/">AiGovOps Foundation</a> project, implementing the <a href="https://overt.is/">OVERT 1.0 open standard</a>.<br/>
+  An <a href="https://www.aigovops-foundation.com/">AiGovOps Foundation</a> project for <a href="https://overt.is/">OVERT</a> runtime evidence.<br/>
   Standard steward: <a href="https://www.glacis.io/">Glacis Technologies</a> · Foundation Founding Steward Partner.<br/>
-  <em>Beacon is a runtime targeting OVERT 1.1 conformance; registration pending. It produces signed, verifiable receipts of every AI decision. It runs alone.</em>
+  <em>Beacon is a producer and verifier of records in the OVERT evidence format (OVERT 1.1); profile registration pending. It runs alone.</em>
 </p>
 
 <p align="center">
@@ -24,13 +24,13 @@
 
 ## Standards alignment
 
-Beacon implements the [**OVERT 1.0 open standard**](https://overt.is/) for observable verification evidence at the AI runtime boundary, stewarded by [Glacis Technologies, Inc](https://www.glacis.io/). Beacon is being registered as an OVERT Protocol Profile under the royalty-free patent covenant published at [overt.is/ipr-policy](https://overt.is/ipr-policy).
+Beacon produces and verifies records in the [**OVERT**](https://overt.is/) evidence format for the AI runtime boundary. [Glacis Technologies, Inc](https://www.glacis.io/) stewards the standard. Beacon's profile registration is pending.
 
 | | |
 |---|---|
-| **Standard** | OVERT 1.0 (Glacis Technologies, 25 March 2026) |
+| **Evidence format** | OVERT 1.1 |
 | **Profile** | `aigovops-beacon.v1` — registration in progress, see [`docs/PROFILE_REGISTRATION.md`](docs/PROFILE_REGISTRATION.md) |
-| **Target conformance** | AAL-1 (self-declared) at registration · per OVERT 1.1, registered profiles are required from AAL-3 and the Independent Attestation Provider (IAP) is an AAL-4 requirement |
+| **Assurance target** | AAL-1 (self-declared; profile registration pending; no review circle has assessed it). An Independent Attestation Provider (IAP) is an AAL-4 requirement. |
 | **Patent covenant** | Royalty-free under [overt.is/ipr-policy](https://overt.is/ipr-policy) |
 | **Crosswalk** | [`crosswalks/overt-mapping.yaml`](crosswalks/overt-mapping.yaml) — Beacon controls → OVERT six domains |
 
@@ -78,7 +78,7 @@ One engine. Two front doors. Zero PDF theater.
 |---|---|
 | **Discovery** | Detects AI usage across your network via passive DNS/HTTP scan, outbound proxy hooks, cloud account scans (AWS Bedrock, Azure OpenAI, Vertex, Databricks), CSV import, and an optional endpoint agent. |
 | **Inventory** | Every detection becomes a row: vendor · model · version · occurrence count · users · first seen · last seen · environment · evidence pointer. |
-| **Transaction tracking** | Every observed interaction becomes a [Replay-style receipt](docs/RECEIPT_SCHEMA.md): logged-in user · UTC timestamp · model · version · prompt (or hash) · result (or hash) · Ed25519 signature. Append-only NDJSON. Merkle root anchored hourly. |
+| **Transaction tracking** | Every observed interaction becomes a [Replay-style receipt](docs/RECEIPT_SCHEMA.md): logged-in user · UTC timestamp · model · version · prompt (or hash) · result (or hash) · Ed25519 signature. Append-only NDJSON. Hourly Merkle anchoring is planned, not implemented. |
 | **Checklists** | Pre-built packs: NIST AI RMF, EU AI Act Article 13, ISO/IEC 42001, HIPAA-for-AI, and the Foundation's [Human Flourishing Gate](policy/gate.human-flourishing.v1.yaml). Auditor checks what applies. |
 | **Policy as Code** | One button emits a `gate.<org>.yaml` + OPA `.rego` + Governance Decision Record + signed bundle. Opens a PR against your governance repo. |
 | **Two front doors** | [`/studio`](docs/STUDIO_FLOW.md) for the workshop, [`/control`](docs/CONTROL_PLANE.md) for the power user. |
@@ -128,6 +128,8 @@ blur them.
 ---
 
 ## Quickstart — five minutes, three commands
+
+Before starting a producer, inject `BEACON_KEYSTORE_PASSPHRASE` (a strong, randomly generated passphrase) and `BEACON_COMMITMENT_KEY_HEX` (32 random bytes encoded as 64 hexadecimal characters) from your secret manager. Keep these separate from receipts, key files, and backups of the data directory. See [signing key and commitment migration](docs/RECEIPT_SCHEMA.md#signing-key-and-commitment-migration).
 
 > **Corrected 2026-07-20.** Both commands here were wrong. The Docker option pulled
 > `ghcr.io/bobrapp/aigovops-beacon:latest`, which is not pullable — the repo moved to the
@@ -233,7 +235,7 @@ Beacon will *draft* anything — the inventory, the checklist mapping, the polic
 |---|---|---|
 | 01 | **Governance as Code** | Every checklist exports to versioned YAML + Rego. The Studio's final button is literally `git push`. |
 | 02 | **AI Technical Debt Elimination** | Discovery surfaces every model your org didn't know was running. Un-receipted activity is technical debt — visible, countable, closeable. |
-| 03 | **Operational Compliance** | Receipts are Ed25519-signed and Merkle-anchored. Compliance becomes a query, not a quarterly scramble. |
+| 03 | **Operational Evidence** | Each runtime receipt is individually signed with Ed25519 by one producer key. Merkle anchoring is planned, not implemented. |
 | 04 | **Community-Driven Standards** | Checklist packs are plain YAML. Fork, edit, PR. The community owns the controls. |
 
 ---

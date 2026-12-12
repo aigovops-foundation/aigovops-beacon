@@ -158,6 +158,20 @@ def test_make_receipt_never_stores_raw_payloads():
     )
     assert r["prompt"] is None
     assert r["result"] is None
-    assert r["evidence_sha256"].startswith("sha256:")
+    assert r["commitment_scheme"] == "hmac-sha256"
+    assert r["evidence_sha256"] == _expected_evidence_commitment({"secret": "do-not-store-raw"})
     # evidence_meta keeps metadata, but the hash is the integrity anchor.
     assert "evidence_sha256" in r
+
+
+def _expected_evidence_commitment(evidence):
+    import hmac
+
+    return hmac.new(bytes.fromhex("a1" * 32), b"evidence\0" + canonicalize(evidence).encode(),
+                    "sha256").hexdigest()
+
+
+def test_receipt_requires_deployer_commitment_key(monkeypatch):
+    monkeypatch.delenv("BEACON_COMMITMENT_KEY_HEX")
+    with pytest.raises(ValueError, match="BEACON_COMMITMENT_KEY_HEX"):
+        make_receipt(event_type="fixture", subject="fixture", action="fixture", evidence={})

@@ -31,6 +31,7 @@
 import crypto from "node:crypto";
 import { storage, db, _internal } from "./storage.js";
 import { hashPassword, ulid } from "./crypto.js";
+import { getOrCreateTenantKey } from "./tenantKeys.js";
 import type { InventoryItem } from "@shared/schema";
 
 const { tenants, inventory, adminState } = _internal.tables;
@@ -252,14 +253,12 @@ if (JSON.stringify(LEGACY_SEED_OWNER_EMAILS) !== JSON.stringify(EXPECTED_LEGACY_
   throw new Error("Unexpected legacy seed owner email migrations");
 }
 
-/** A fresh Ed25519 keypair in the encodings the live service stored: SPKI / PKCS8, base64. */
-function generateTenantKeys(): { pub: string; priv: string; fpr: string } {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+function tenantKeyMetadata(id: string): { pub: string; fpr: string } {
+  const publicKey = crypto.createPublicKey(getOrCreateTenantKey(id));
   const pub = publicKey.export({ format: "der", type: "spki" }) as Buffer;
-  const priv = privateKey.export({ format: "der", type: "pkcs8" }) as Buffer;
   // Matches the live fingerprints' shape: "ed25519:" + first 16 hex of sha256(SPKI DER).
   const fpr = "ed25519:" + crypto.createHash("sha256").update(pub).digest("hex").slice(0, 16);
-  return { pub: pub.toString("base64"), priv: priv.toString("base64"), fpr };
+  return { pub: pub.toString("base64"), fpr };
 }
 
 /**
@@ -316,7 +315,7 @@ export function bootstrap(adminPassword: string): void {
     // Never overwrite: re-keying an existing tenant would orphan every receipt already signed
     // under the old fingerprint, and they would fail verification with no way back.
     if (storage.getTenant(t.id)) continue;
-    const k = generateTenantKeys();
+    const k = tenantKeyMetadata(t.id);
     db.insert(tenants)
       .values({
         id: t.id,
@@ -325,7 +324,6 @@ export function bootstrap(adminPassword: string): void {
         ein: t.ein,
         keyFingerprint: k.fpr,
         signingPublicKey: k.pub,
-        signingPrivateKey: k.priv,
         createdAt: now,
       })
       .onConflictDoNothing()

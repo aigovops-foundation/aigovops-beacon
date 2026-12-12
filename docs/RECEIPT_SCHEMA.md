@@ -2,7 +2,7 @@
 
 A Beacon receipt is the wire format for an **OVERT attestation envelope** as specified in [OVERT 1.0](https://overt.is/) (Glacis Technologies, 25 March 2026). It is the atomic unit of evidence: every observed interaction produces exactly one; every governance decision produces exactly one. If something happened and there is no receipt, it did not happen as far as the audit is concerned.
 
-All required envelope fields below are **normative under OVERT**. Fields tagged `[profile]` are extensions of the `aigovops-beacon.v1` profile and are not required for OVERT conformance — see [`PROFILE_REGISTRATION.md`](PROFILE_REGISTRATION.md).
+This document describes Beacon records in the OVERT evidence format. Fields tagged `[profile]` are Beacon-specific extensions; profile registration is pending — see [`PROFILE_REGISTRATION.md`](PROFILE_REGISTRATION.md).
 
 This document is wire-compatible with [`aigovops-Replay`](https://github.com/aigovops-foundation/aigovops-Replay).
 
@@ -21,9 +21,9 @@ This document is wire-compatible with [`aigovops-Replay`](https://github.com/aig
 | `model` | string | ✓ | the vendor's model id, verbatim |
 | `version` | string | ✓ | the pinned version string. **Never** `latest` |
 | `prompt` | string \| `null` | conditional | full text when capture is on, omitted when off |
-| `prompt_hash` | string (sha-256) | ✓ | always present, even when `prompt` is included |
+| `prompt_hash` | string | ✓ | prompt commitment; see migration notes for current and legacy formats |
 | `result` | string \| `null` | conditional | as above |
-| `result_hash` | string (sha-256) | ✓ | always present |
+| `result_hash` | string | ✓ | result commitment; see migration notes for current and legacy formats |
 | `event_type` | enum | ✓ | see table below |
 | `environment` | enum | ✓ | `cloud_saas`, `private_cloud`, `on_prem`, `edge`, `hybrid` |
 | `latency_ms` | integer | optional | observed end-to-end |
@@ -191,22 +191,16 @@ Receipts are written to daily NDJSON files:
 
 Each line is exactly one receipt, canonicalized per RFC 8785, then `\n`. `fsync` is called after every write. The process holds an exclusive write lock on the active day file.
 
-## Hourly Merkle anchor
+## Hourly Merkle anchor (planned, not implemented)
 
-Once an hour, Beacon:
-
-1. Reads all receipts written since the previous anchor.
-2. Builds a SHA-256 Merkle tree.
-3. Writes the root, the previous-anchor reference, and the time range to `anchors.ndjson`.
-4. Signs the anchor row with the Ed25519 signing key.
-5. Optionally publishes the root to an external timestamping service (RFC 3161) or chain.
-
-The result: any attempt to backdate, modify, or remove a historical receipt invalidates every anchor after it. Verification is offline:
+Today, each runtime receipt is individually signed by one producer key. Beacon does not currently verify receipt ordering, completeness, or independently established receipt times. The following command and output are planned examples only:
 
 ```bash
 beacon verify --day 2026-05-13
 # → 4,118 receipts · 24 anchors · all signatures OK · merkle chain intact
 ```
+
+There is no established public evidence that AI has broken correctly implemented RSA or elliptic-curve cryptography at production key sizes. Beacon is tightening verification and key custody now and planning independently anchored evidence and a post-quantum signature migration.
 
 ---
 
@@ -216,11 +210,21 @@ Operators choose one of three modes per source:
 
 | Mode | `prompt`/`result` | When to use |
 |---|---|---|
-| **Hash-only** (default) | `null` | Default. Hashes are sufficient to prove unchanged content; the text never lands in Beacon. |
+| **Hash-only** (default) | `null` | Default. The producer stores keyed commitments rather than raw prompt and result text. |
 | **Redacted** | hashed → patterns scrubbed (PHI, PII, secrets) → stored | When auditors need text but compliance forbids raw capture. |
 | **Full capture** | stored | Only with an `exception.granted` receipt from a human approver, scoped to a single source. |
 
 Mode changes themselves emit receipts.
+
+### Signing key and commitment migration
+
+Set `BEACON_KEYSTORE_PASSPHRASE` before upgrading or provisioning a producer. On load, Beacon converts legacy Node private-key JSON or Python plaintext PEM to encrypted PKCS#8, retaining public fingerprints. The Lab migrates tenant keys out of its database into encrypted PEM files under `tenant-keys/` on its data volume. Stop all writers before migrating, back up the data securely, and keep the passphrase in a separate secret manager. Legacy snapshots, database journals or filesystem history may still contain old plaintext; treat them as sensitive and rotate keys if exposure is suspected.
+
+Set `BEACON_COMMITMENT_KEY_HEX` to a different deployer-held random 32-byte key encoded as 64 hex characters. New Node and Python producer receipts that include content commitments sign `commitment_scheme: "hmac-sha256"` and the relevant `prompt_hash`, `result_hash` or `evidence_sha256` fields. Each digest is lowercase hex over HMAC-SHA-256 of the field's domain (`prompt`, `result` or `evidence`), a zero byte, and the UTF-8 value (RFC 8785 bytes for structured evidence). Old receipts are unchanged. Checking a commitment requires the deployer's key; verifying a receipt signature does not.
+
+New exports from those producers carry a detached base64 Ed25519 `manifest.sig` over the exact `manifest.json` bytes. Bundle-supplied keys are `self_asserted`; an out-of-band `--public-key` replaces them rather than supplementing them. Legacy unsigned manifests remain readable and are reported as unsigned.
+
+Foundation log key rotation via `python -m src.audit_log init-keys --force` writes a `key.rotated` entry signed by the previous key. Keep the enrolled public key as the trust root; the verifier follows the signed rotations.
 
 ---
 

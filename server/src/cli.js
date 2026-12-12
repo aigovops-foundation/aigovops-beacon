@@ -9,15 +9,17 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { loadConfig } from "./lib/config.js";
 import { ensureLayout } from "./lib/layout.js";
 import { openDatabase } from "./services/db.js";
 import {
   loadOrCreateActiveKey,
   generateAndPersistKey,
+  fingerprintSpellings,
   verify,
 } from "./services/keys.js";
-import { canonicalize } from "./lib/canonical.js";
+import { verifyBundle } from "./services/export.js";
 
 const cmd = process.argv[2];
 
@@ -58,7 +60,11 @@ async function main() {
         console.error("Usage: beacon verify <bundle_dir>");
         process.exit(2);
       }
-      await runVerify(bundlePath);
+      const args = process.argv.slice(4);
+      if (args.length && (args.length !== 2 || args[0] !== "--public-key")) {
+        throw new Error("Usage: beacon verify <bundle_dir> [--public-key <pem>]");
+      }
+      runVerify(bundlePath, args[1]);
       break;
     }
     default:
@@ -120,70 +126,38 @@ async function runSeed(config) {
   console.log(`Seeded ${rows.length} inventory rows and ${rows.length * 2} receipts.`);
 }
 
-async function runVerify(bundlePath) {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(bundlePath, "manifest.json"), "utf8")
-  );
+function runVerify(bundlePath, publicKeyPath) {
+  const manifestBytes = fs.readFileSync(path.join(bundlePath, "manifest.json"));
+  const manifest = JSON.parse(manifestBytes);
   console.log(`Bundle generated at: ${manifest.generated_at_utc}`);
   console.log(`Active key fpr:      ${manifest.active_key_fingerprint}`);
 
-  const crypto = await import("node:crypto");
-  const keys = loadBundleKeys(bundlePath, crypto);
-  if (keys.size === 0) {
-    console.error(`No public keys found in ${bundlePath}/public_keys`);
-    process.exit(1);
-  }
-  console.log(`Public keys:         ${[...keys.keys()].join(", ")}`);
-
-  // Resolve per receipt via its own key_fpr — a bundle spanning a rotation
-  // carries more than one key, and every receipt names the one that signed it.
-  const onlyKey = keys.size === 1 ? [...keys.values()][0] : null;
-
-  let ok = 0;
-  let bad = 0;
-  const receiptDir = path.join(bundlePath, "receipts");
-  for (const f of fs.readdirSync(receiptDir)) {
-    for (const line of fs
-      .readFileSync(path.join(receiptDir, f), "utf8")
-      .split("\n")
-      .filter(Boolean)) {
-      const r = JSON.parse(line);
-      const { signature, ...rest } = r;
-      const publicKey = keys.get(signature?.key_fpr) || onlyKey;
-      const bytes = Buffer.from(canonicalize(rest), "utf8");
-      if (publicKey && verify(publicKey, bytes, signature.sig_b64)) ok++;
-      else bad++;
-    }
-  }
-  console.log(`Receipts verified: ${ok}, failed: ${bad}`);
-  if (bad > 0) process.exit(1);
-}
-
-// Index every public key in the bundle by both fingerprint spellings Beacon
-// producers emit: the 16-hex short form the server writes, and the SSH-style
-// `SHA256:<b64>` form docs/RECEIPT_SCHEMA.md specifies. The filename is
-// indexed too, but the fingerprints are recomputed from the key bytes rather
-// than trusted from the filename.
-function loadBundleKeys(bundlePath, crypto) {
   const dir = path.join(bundlePath, "public_keys");
-  const out = new Map();
-  if (!fs.existsSync(dir)) return out;
-  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".pem"))) {
-    const pubKey = crypto.createPublicKey(
-      fs.readFileSync(path.join(dir, f), "utf8")
+  const paths = publicKeyPath ? [publicKeyPath] :
+    fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".pem")).map((f) => path.join(dir, f)) : [];
+  const keys = paths.map((filename) => {
+    const pub = crypto.createPublicKey(fs.readFileSync(filename));
+    if (pub.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 public key");
+    return { publicKey: pub.export({ format: "der", type: "spki" }).subarray(-32) };
+  });
+  if (!keys.length) throw new Error("No public keys found; supply --public-key <pem>");
+  console.log(`Key trust:           ${publicKeyPath ? "externally_supplied" : "self_asserted"}`);
+  const sigPath = path.join(bundlePath, "manifest.sig");
+  if (fs.existsSync(sigPath) || manifest.manifest_signature != null) {
+    const key = keys.find(({ publicKey }) =>
+      fingerprintSpellings(publicKey).includes(manifest.active_key_fingerprint)
     );
-    const der = pubKey.export({ format: "der", type: "spki" });
-    // Strip the 12-byte SPKI prefix for Ed25519 to get the 32 raw bytes.
-    const raw = der.subarray(der.length - 32);
-    const digest = crypto.createHash("sha256").update(raw).digest();
-    out.set(digest.toString("hex").slice(0, 16), raw);
-    out.set(
-      "SHA256:" + digest.toString("base64").replace(/=+$/, ""),
-      raw
-    );
-    out.set(path.basename(f, ".pem"), raw);
+    if (manifest.manifest_signature !== "Ed25519" || !key || !fs.existsSync(sigPath) ||
+        !verify(key.publicKey, manifestBytes, fs.readFileSync(sigPath, "utf8").trim())) {
+      throw new Error("Manifest signature is missing, invalid or signed by an unavailable key");
+    }
+    console.log("Manifest signature: valid");
+  } else {
+    console.log("Manifest signature: unsigned (legacy)");
   }
-  return out;
+  const { receipts_verified, receipts_failed } = verifyBundle(bundlePath, keys);
+  console.log(`Receipts verified: ${receipts_verified}, failed: ${receipts_failed}`);
+  if (receipts_failed) process.exitCode = 1;
 }
 
 main().catch((e) => {

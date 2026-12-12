@@ -10,7 +10,8 @@
 #
 # Environment:
 #   PORT defaults to 5050 to avoid conflicting with a running dev server.
-#   ADMIN_PASSWORD and JWT_SECRET are set to test values inline.
+#   ADMIN_PASSWORD, an ephemeral JWT keypair, and a test keystore passphrase
+#   are set for the local smoke run.
 
 set -euo pipefail
 
@@ -49,9 +50,12 @@ npm run build 2>&1 | tail -5
 
 # ── Start server ───────────────────────────────────────────────────────────────
 echo "==> Starting server on port ${PORT}..."
+jwt_private="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
+jwt_public="$(printf '%s\n' "$jwt_private" | openssl pkey -pubout)"
 PORT="${PORT}" \
   ADMIN_PASSWORD="test" \
-  JWT_SECRET="test-secret-do-not-use-in-prod" \
+  BEACON_KEYSTORE_PASSPHRASE="synthetic-lab-smoke-passphrase" \
+  JWT_PRIVATE_KEY="$jwt_private" JWT_PUBLIC_KEY="$jwt_public" \
   node dist/index.cjs &
 SERVER_PID=$!
 

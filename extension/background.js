@@ -37,7 +37,7 @@ const DEFAULT_RATE_LIMIT = 30;
 
 const state = {
   policy: null,
-  recent: [], // {ts, host, source, sig} — last 100 for popup
+  recent: [], // {ts, host, source, sig, signature_status} — last 100 for popup
   counter: 0,
   rateBuckets: new Map(), // tabId -> { count, windowStart }
 };
@@ -52,37 +52,44 @@ async function sha256Hex(s) {
     .join("");
 }
 
+let installKey;
+
 async function getOrCreateInstallKey() {
-  // Per-install Ed25519 keypair stored in chrome.storage.local.
-  // Public key is sent with every receipt; private key never leaves the browser.
-  const stored = await chrome.storage.local.get(["kp_pub", "kp_priv"]);
-  if (stored.kp_pub && stored.kp_priv) {
-    return stored;
+  await chrome.storage.local.remove(["kp_pub", "kp_priv"]);
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("beacon-extension-signing", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("keys");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    const existing = await new Promise((resolve, reject) => {
+      const request = db.transaction("keys").objectStore("keys").get("install");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (existing) return existing;
+    const keypair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]
+    );
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("keys", "readwrite");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore("keys").add(keypair.privateKey, "install");
+    });
+    return keypair.privateKey;
+  } finally {
+    db.close();
   }
-  // Ed25519 isn't universally available in WebCrypto yet in MV3 service workers.
-  // Fallback: ECDSA P-256 — same role, broader support. Real prod ships Ed25519
-  // via a tiny WASM blob.
-  const kp = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
-    true,
-    ["sign", "verify"]
-  );
-  const pubJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
-  const privJwk = await crypto.subtle.exportKey("jwk", kp.privateKey);
-  const record = { kp_pub: pubJwk, kp_priv: privJwk };
-  await chrome.storage.local.set(record);
-  return record;
 }
 
 async function signPayload(payload) {
-  const { kp_priv } = await getOrCreateInstallKey();
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    kp_priv,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["sign"]
-  );
+  installKey ??= getOrCreateInstallKey().catch((error) => {
+    installKey = undefined;
+    throw error;
+  });
+  const key = await installKey;
   const buf = new TextEncoder().encode(JSON.stringify(payload));
   const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, buf);
   const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)));
@@ -147,10 +154,20 @@ async function emitReceipt({ hostname, source, tabId }) {
     content_hash: `sha256:${contentHash}`,
     counter: state.counter,
   };
-  const sig = await signPayload(payload).catch(() => "ecdsa-p256:unsigned");
-  payload.sig = sig;
+  payload.signature_status = "signed";
+  try {
+    payload.sig = await signPayload(payload);
+  } catch {
+    payload.signature_status = "unsigned";
+  }
 
-  state.recent.unshift({ ts: payload.ts, host: hostname, source: payload.source, sig });
+  state.recent.unshift({
+    ts: payload.ts,
+    host: hostname,
+    source: payload.source,
+    sig: payload.sig,
+    signature_status: payload.signature_status,
+  });
   if (state.recent.length > 100) state.recent.length = 100;
   await chrome.storage.local.set({ recent: state.recent });
 

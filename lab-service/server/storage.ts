@@ -15,10 +15,12 @@
  */
 
 import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { storeTenantKey } from "./tenantKeys.js";
 import {
   tenants,
   sessions,
@@ -67,7 +69,7 @@ export function ensureSchema(): void {
     CREATE TABLE IF NOT EXISTS tenants (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
       ein TEXT NOT NULL DEFAULT '', key_fingerprint TEXT NOT NULL,
-      signing_public_key TEXT NOT NULL, signing_private_key TEXT NOT NULL,
+      signing_public_key TEXT NOT NULL,
       created_at INTEGER NOT NULL);
 
     CREATE TABLE IF NOT EXISTS sessions (
@@ -117,6 +119,21 @@ export function ensureSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_bundles_tenant   ON bundles(tenant_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
   `);
+
+  if (sqlite.prepare("SELECT 1 FROM pragma_table_info('tenants') WHERE name = 'signing_private_key'").get()) {
+    const legacy = sqlite.prepare(
+      "SELECT id, signing_public_key, signing_private_key FROM tenants"
+    ).all() as { id: string; signing_public_key: string; signing_private_key: string }[];
+    for (const row of legacy) {
+      const key = crypto.createPrivateKey({
+        key: Buffer.from(row.signing_private_key, "base64"), format: "der", type: "pkcs8",
+      });
+      storeTenantKey(row.id, key, row.signing_public_key);
+    }
+    sqlite.pragma("secure_delete = ON");
+    sqlite.exec("ALTER TABLE tenants DROP COLUMN signing_private_key");
+    sqlite.pragma("wal_checkpoint(TRUNCATE)");
+  }
 
   // `CREATE TABLE IF NOT EXISTS` does nothing to a table that already exists, so a database
   // provisioned before these four columns were added would come back up missing them and every
