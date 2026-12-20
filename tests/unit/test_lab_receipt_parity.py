@@ -56,13 +56,20 @@ def _sign_in_node(private_pkcs8_b64: str, public_spki_b64: str, fingerprint: str
       // argv[2], not argv[1] — with `tsx script.ts arg`, argv[1] is the script itself.
       process.env.BEACON_DATA_DIR = process.argv[2];
       process.env.BEACON_DB_PATH  = process.argv[2] + "/parity.db";
+      process.env.BEACON_KEYSTORE_PASSPHRASE = "synthetic-lab-parity-passphrase";
       const {{ storage, db, _internal }} = await import("./server/storage.js");
       const {{ buildAndSignReceipt }}    = await import("./server/beacon.js");
+      const {{ createPrivateKey }} = await import("node:crypto");
+      const {{ storeTenantKey }} = await import("./server/tenantKeys.js");
+      const privateKey = createPrivateKey({{
+        key: Buffer.from({json.dumps(private_pkcs8_b64)}, "base64"),
+        type: "pkcs8", format: "der",
+      }});
+      storeTenantKey("t1", privateKey, {json.dumps(public_spki_b64)});
       db.insert(_internal.tables.tenants).values({{
         id: "t1", name: "Parity Tenant", description: "", ein: "",
         keyFingerprint: {json.dumps(fingerprint)},
         signingPublicKey: {json.dumps(public_spki_b64)},
-        signingPrivateKey: {json.dumps(private_pkcs8_b64)},
         createdAt: new Date(),
       }}).onConflictDoNothing().run();
 

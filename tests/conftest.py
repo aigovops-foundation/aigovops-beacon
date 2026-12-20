@@ -27,6 +27,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SERVER_DIR = REPO_ROOT / "server"
 
 
+@pytest.fixture(autouse=True)
+def isolated_signing_configuration(monkeypatch):
+    monkeypatch.setenv("BEACON_KEYSTORE_PASSPHRASE", "synthetic-beacon-test-passphrase")
+    monkeypatch.setenv("BEACON_COMMITMENT_KEY_HEX", "a1" * 32)
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -74,6 +80,8 @@ def beacon_server():
         "BEACON_HOST": "127.0.0.1",
         "BEACON_PORT": str(port),
         "BEACON_CAPTURE_MODE": "redacted",
+        "BEACON_KEYSTORE_PASSPHRASE": "synthetic-beacon-test-passphrase",
+        "BEACON_COMMITMENT_KEY_HEX": "a1" * 32,
     }
     proc = subprocess.Popen(
         [node, "src/index.js"],

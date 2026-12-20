@@ -349,9 +349,9 @@ def build_bundle(
     # Public key. Named with the 16-hex-character fingerprint, not the SSH-style
     # one from docs/RECEIPT_SCHEMA.md — the SSH form is base64 and can contain
     # `/`, which is not a filename. beacon_verify indexes a key under every
-    # spelling plus its filename stem, so receipts carrying the SSH-style
+    # fingerprint spelling, so receipts carrying the SSH-style
     # `key_fpr` still resolve to this file.
-    _priv, pub = _common.load_or_create_keypair()
+    priv, pub = _common.load_or_create_keypair()
     raw_pub = pub.public_bytes(
         encoding=serialization.Encoding.Raw,
         format=serialization.PublicFormat.Raw,
@@ -394,6 +394,7 @@ def build_bundle(
         "active_key_fingerprint": _common.key_fingerprint(pub),
         "public_key_fingerprints": [hex_fpr],
         "signing_algorithm": "Ed25519",
+        "manifest_signature": "Ed25519",
         "canonical_form": "json/c14n-rfc8785",
         "receipt_files": receipt_counts,
         "verification": verification,
@@ -407,8 +408,10 @@ def build_bundle(
 
     # The digest goes over the bytes actually written, in `sha256sum -c` format.
     manifest_json = json.dumps(manifest, indent=2)
-    (bundle / "manifest.json").write_text(manifest_json, encoding="utf-8")
-    manifest_sha = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+    manifest_bytes = manifest_json.encode("utf-8")
+    (bundle / "manifest.json").write_bytes(manifest_bytes)
+    (bundle / "manifest.sig").write_bytes(base64.b64encode(priv.sign(manifest_bytes)) + b"\n")
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
     (bundle / "manifest.sha256").write_text(
         f"{manifest_sha}  manifest.json\n", encoding="utf-8"
     )
@@ -546,8 +549,8 @@ _VERIFY_STEPS_TAIL = """## What the verifier checked
    canonicalized per RFC 8785 (JCS), and the Ed25519 signature in
    `signature.sig_b64` is checked against the public key named by that
    receipt's own `signature.key_fpr` in `public_keys/`.
-3. **Nothing was dropped** — the receipt counts declared in the manifest match
-   the files actually present.
+3. **Receipt counts match the manifest** — this does not establish completeness
+   of the original log or its timestamps.
 4. **No duplicate receipt IDs.**
 
 Anything it could not check, it says out loud rather than passing quietly.

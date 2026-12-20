@@ -123,12 +123,14 @@ want it — which the rest of this zone does.
 | Variable | Required | Description |
 |---|---|---|
 | `ADMIN_PASSWORD` | yes | Admin console password |
-| `JWT_PRIVATE_KEY` | recommended | PEM RSA private key for RS256 JWTs |
-| `JWT_PUBLIC_KEY` | recommended | PEM RSA public key for RS256 JWTs |
-| `JWT_SECRET` | fallback | Shared secret for HS256 (used if RS keys absent) |
+| `JWT_PRIVATE_KEY` | yes | PEM RSA private key for RS256 JWTs (at least 2048 bits) |
+| `JWT_PUBLIC_KEY` | yes | Matching PEM RSA public key |
+| `BEACON_KEYSTORE_PASSPHRASE` | yes | Strong secret-manager passphrase for encrypted tenant keys |
 | `CORS_ALLOWED_ORIGINS` | yes (for Pages) | Comma-separated allowed Origins |
 | `PORT` | no | Defaults to 5000 |
 | `LAB_NAME` | no | Displayed in /api/status |
+
+Provision both RSA keys and the keystore passphrase before upgrading. Existing HS256 sessions must sign in again. The server no longer uses `JWT_SECRET` or `/data/jwt-secret.txt`; remove them from the secret store and volume once rollback is no longer required. Retain the encrypted `tenant-keys/` directory with volume backups and keep the passphrase separately.
 
 ---
 

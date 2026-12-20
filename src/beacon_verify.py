@@ -178,27 +178,35 @@ def _point_decompress(s: bytes) -> tuple | None:
     return (x, y, 1, x * y % _P)
 
 
-def _pure_ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
-    """Return True iff `signature` is a valid Ed25519 signature. Never raises."""
+def _ed25519_inputs(public_key: bytes, signature: bytes) -> tuple | None:
     if len(public_key) != 32 or len(signature) != 64:
-        return False
+        return None
     a = _point_decompress(public_key)
-    if a is None:
-        return False
-    r_bytes = signature[:32]
-    r = _point_decompress(r_bytes)
-    if r is None:
-        return False
+    r = _point_decompress(signature[:32])
     s = int.from_bytes(signature[32:], "little")
-    if s >= _Q:
+    identity = (0, 1, 1, 0)
+    if a is None or r is None or s >= _Q:
+        return None
+    if any(_point_equal(_point_mul(8, p), identity) for p in (a, r)):
+        return None
+    return a, r, s
+
+
+def _pure_ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
+    """Check the cofactorless Ed25519 verification equation."""
+    inputs = _ed25519_inputs(public_key, signature)
+    if inputs is None:
         return False
-    h = _sha512_modq(r_bytes + public_key + message)
+    a, r, s = inputs
+    h = _sha512_modq(signature[:32] + public_key + message)
     return _point_equal(_point_mul(s, _G), _point_add(r, _point_mul(h, a)))
 
 
 def _verify_signature(public_key: bytes, message: bytes, signature: bytes) -> bool:
     """Verify an Ed25519 signature over `message` with a raw 32-byte key."""
     if _HAVE_CRYPTOGRAPHY:
+        if _ed25519_inputs(public_key, signature) is None:
+            return False
         try:
             Ed25519PublicKey.from_public_bytes(public_key).verify(signature, message)
             return True
@@ -356,31 +364,12 @@ class KeyRing:
         fprs = fingerprints(raw)
         for f in fprs:
             self._by_fpr[f] = raw
-        if label:
-            self._by_fpr[label] = raw
         # Report the key by the name the auditor can see on disk when there is
         # one, falling back to the schema's SSH-style fingerprint.
         self._order.append((label or fprs[0], raw))
 
-    def get(self, key_fpr: str | None) -> tuple[bytes | None, str | None]:
-        """Resolve a receipt's `key_fpr` to a raw key.
-
-        Returns ``(key, note)``. ``note`` is set when the key was resolved by
-        something other than an exact fingerprint match, so the report can say
-        so out loud rather than quietly papering over a mismatch.
-        """
-        if key_fpr and key_fpr in self._by_fpr:
-            return self._by_fpr[key_fpr], None
-        if len(self._order) == 1:
-            # One key in the bundle and an unrecognised fingerprint spelling.
-            # Try it anyway: the signature check below is what decides, and a
-            # spelling difference should not read as a verification failure.
-            only_fpr, only_key = self._order[0]
-            return only_key, (
-                f"key_fpr {key_fpr!r} not indexed; used the bundle's only key "
-                f"({only_fpr})"
-            )
-        return None, None
+    def get(self, key_fpr: Any) -> bytes | None:
+        return self._by_fpr.get(key_fpr) if isinstance(key_fpr, str) else None
 
     def __len__(self) -> int:
         return len(self._order)
@@ -469,6 +458,7 @@ def _verify_foundation(
     prev = _GENESIS
 
     for i, entry in enumerate(entries):
+        prior_errors = len(errors)
         expected_seq = i + 1
         if entry.get("seq") != expected_seq:
             errors.append(
@@ -495,6 +485,18 @@ def _verify_foundation(
             else:
                 if not _verify_signature(pub, cbytes, sig):
                     errors.append(f"signature failure at seq {entry.get('seq')}")
+        if entry.get("action") == "key.rotated" and len(errors) == prior_errors:
+            try:
+                encoded = entry["result"]
+                if not isinstance(encoded, str):
+                    raise ValueError("missing next key")
+                next_pub = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+                point = _point_decompress(next_pub)
+                if point is None or _point_equal(_point_mul(8, point), (0, 1, 1, 0)):
+                    raise ValueError("invalid next key")
+                pub = next_pub
+            except (KeyError, ValueError):
+                errors.append(f"invalid rotation key at seq {entry.get('seq')}")
         prev = entry.get("entry_sha256", _GENESIS)
 
     return {
@@ -502,6 +504,7 @@ def _verify_foundation(
         "ok": not errors,
         "count": len(entries),
         "errors": errors,
+        "active_public_key_hex": pub.hex(),
     }
 
 
@@ -516,7 +519,7 @@ _ACCEPTED_ALGS = {"ed25519"}
 # `docs/RECEIPT_SCHEMA.md` specifies `json/c14n-rfc8785`. The Node server
 # writes `RFC8785` for the identical canonicalization. Both name RFC 8785, and
 # RFC 8785 is the only canonical form Beacon has ever signed under.
-_ACCEPTED_CANONICAL_FORMS = {"json/c14n-rfc8785", "rfc8785", "json/rfc8785", ""}
+_ACCEPTED_CANONICAL_FORMS = {"json/c14n-rfc8785", "rfc8785", "json/rfc8785"}
 
 
 def _verify_receipts(
@@ -555,15 +558,13 @@ def _verify_receipts(
             continue
 
         key_fpr = sig_block.get("key_fpr")
-        pub, note = keyring.get(key_fpr)
+        pub = keyring.get(key_fpr)
         if pub is None:
             errors.append(
                 f"{label}: no public key for key_fpr {key_fpr!r} "
-                f"(bundle carries {len(keyring)}: {', '.join(keyring.labels)})"
+                f"(available keys: {', '.join(keyring.labels)})"
             )
             continue
-        if note and note not in notes:
-            notes.append(note)
 
         try:
             sig = base64.b64decode(str(sig_block.get("sig_b64", "")), validate=True)
@@ -632,7 +633,7 @@ def looks_like_bundle(path: Path) -> bool:
     return path.is_dir() and (path / "manifest.json").is_file()
 
 
-def _check_manifest_digest(bundle: Path) -> dict[str, Any]:
+def _check_manifest_digest(bundle: Path, raw: bytes) -> dict[str, Any]:
     """Check `manifest.sha256` against `manifest.json`.
 
     Two digests are accepted. `sha256sum -c` semantics means the digest of the
@@ -640,9 +641,7 @@ def _check_manifest_digest(bundle: Path) -> dict[str, Any]:
     that was fixed recorded the digest of the manifest's *canonical* form
     instead; those still verify, and the report says which one matched.
     """
-    manifest_path = bundle / "manifest.json"
     digest_path = bundle / "manifest.sha256"
-    raw = manifest_path.read_bytes()
     file_digest = hashlib.sha256(raw).hexdigest()
 
     try:
@@ -686,17 +685,24 @@ def verify_bundle(bundle: Path, *, extra_key: Path | None = None) -> dict[str, A
     manifest_path = bundle / "manifest.json"
     if not manifest_path.is_file():
         raise ValueError(f"{bundle}: no manifest.json — not a Beacon audit bundle")
+    raw_manifest = manifest_path.read_bytes()
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(raw_manifest)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{manifest_path}: invalid JSON: {exc}") from exc
 
-    manifest_check = _check_manifest_digest(bundle)
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{manifest_path}: expected a JSON object")
+    manifest_check = _check_manifest_digest(bundle, raw_manifest)
 
     key_dir = bundle / "public_keys"
-    ring = _load_keyring_from_dir(key_dir) if key_dir.is_dir() else KeyRing()
     if extra_key is not None:
+        ring = KeyRing()
         ring.add(load_public_key(extra_key), label=extra_key.stem)
+        key_trust = "externally_supplied"
+    else:
+        ring = _load_keyring_from_dir(key_dir) if key_dir.is_dir() else KeyRing()
+        key_trust = "self_asserted"
     if len(ring) == 0:
         raise KeyMaterialError(
             f"{bundle}: no public keys found in {key_dir}. "
@@ -707,7 +713,25 @@ def verify_bundle(bundle: Path, *, extra_key: Path | None = None) -> dict[str, A
     files = sorted(receipt_dir.glob("*.ndjson")) if receipt_dir.is_dir() else []
 
     errors: list[str] = []
-    notes: list[str] = []
+    notes = []
+    if key_trust == "self_asserted":
+        notes.append("Bundle public keys are self_asserted; signer identity was not authenticated.")
+    signature_path = bundle / "manifest.sig"
+    if signature_path.is_file() or manifest.get("manifest_signature") is not None:
+        manifest_check["signature"] = "invalid"
+        pub = ring.get(manifest.get("active_key_fingerprint"))
+        try:
+            sig = base64.b64decode(signature_path.read_bytes().strip(), validate=True)
+        except (FileNotFoundError, ValueError):
+            sig = b""
+        if (manifest.get("manifest_signature") == "Ed25519" and pub is not None
+                and _verify_signature(pub, raw_manifest, sig)):
+            manifest_check["signature"] = "valid"
+        else:
+            errors.append("manifest signature is missing, invalid or signed by an unavailable key")
+    else:
+        manifest_check["signature"] = "unsigned"
+        notes.append("Legacy manifest is unsigned.")
     seen_ids: set[str] = set()
     per_file: dict[str, int] = {}
     total = 0
@@ -763,6 +787,7 @@ def verify_bundle(bundle: Path, *, extra_key: Path | None = None) -> dict[str, A
         "verified": verified,
         "files": per_file,
         "keys": ring.labels,
+        "key_trust": key_trust,
         "manifest": manifest_check,
         "generated_at_utc": manifest.get("generated_at_utc"),
         "beacon_version": manifest.get("beacon_version"),
@@ -797,6 +822,8 @@ def _print_report(result: dict[str, Any], *, quiet: bool, out: Callable[[str], N
             out("  manifest: MISMATCH")
         else:
             out("  manifest: no manifest.sha256 to check")
+        out(f"  manifest signature: {m['signature']}")
+        out(f"  key trust: {result['key_trust']}")
         out(f"  keys:     {len(result['keys'])} ({', '.join(result['keys'])})")
         for name, count in result["files"].items():
             out(f"  receipts: {name} ({count})")
@@ -843,8 +870,8 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=None,
         help=(
-            "Path to an Ed25519 public key (PEM). For a bundle this is an "
-            "addition to the keys the bundle already carries. Defaults for a "
+            "Path to an Ed25519 public key (PEM). For a bundle this replaces "
+            "the keys the bundle already carries. Defaults for a "
             "single log: audit/keys/public-key.pem for foundation, "
             "$BEACON_PUBLIC_KEY or .beacon-keys/public-key.pem for runtime."
         ),

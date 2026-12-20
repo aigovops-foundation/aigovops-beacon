@@ -47,6 +47,8 @@ test("bootstrap rejects when the configured port is already in use", async (t) =
     BEACON_HOST: process.env.BEACON_HOST,
     BEACON_PORT: process.env.BEACON_PORT,
     BEACON_NO_LISTEN: process.env.BEACON_NO_LISTEN,
+    BEACON_KEYSTORE_PASSPHRASE: process.env.BEACON_KEYSTORE_PASSPHRASE,
+    BEACON_COMMITMENT_KEY_HEX: process.env.BEACON_COMMITMENT_KEY_HEX,
   };
   t.after(async () => {
     for (const [k, v] of Object.entries(saved)) {
@@ -60,6 +62,8 @@ test("bootstrap rejects when the configured port is already in use", async (t) =
   process.env.BEACON_DATA_DIR = dataDir;
   process.env.BEACON_HOST = "127.0.0.1";
   process.env.BEACON_PORT = String(port);
+  process.env.BEACON_KEYSTORE_PASSPHRASE = "synthetic-beacon-test-passphrase";
+  process.env.BEACON_COMMITMENT_KEY_HEX = "a1".repeat(32);
   delete process.env.BEACON_NO_LISTEN;
 
   await assert.rejects(() => bootstrap(), { code: "EADDRINUSE" });

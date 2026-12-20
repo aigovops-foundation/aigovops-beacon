@@ -18,11 +18,15 @@ export async function bootTestServer() {
     BEACON_PORT: process.env.BEACON_PORT,
     BEACON_HOST: process.env.BEACON_HOST,
     BEACON_NO_LISTEN: process.env.BEACON_NO_LISTEN,
+    BEACON_KEYSTORE_PASSPHRASE: process.env.BEACON_KEYSTORE_PASSPHRASE,
+    BEACON_COMMITMENT_KEY_HEX: process.env.BEACON_COMMITMENT_KEY_HEX,
   };
   process.env.BEACON_DATA_DIR = dataDir;
   process.env.BEACON_PORT = "0"; // ephemeral, if ever used
   process.env.BEACON_HOST = "127.0.0.1";
   process.env.BEACON_NO_LISTEN = "1"; // supertest drives the app directly
+  process.env.BEACON_KEYSTORE_PASSPHRASE = "synthetic-beacon-test-passphrase";
+  process.env.BEACON_COMMITMENT_KEY_HEX = "a1".repeat(32);
 
   // Import fresh each boot. The module caches config at call time, not at
   // import time, so a plain dynamic import is enough here.

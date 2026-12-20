@@ -23,6 +23,7 @@ import crypto from "node:crypto";
 import nacl from "tweetnacl";
 
 const KEY_FILE_PREFIX = "ed25519-";
+const PKCS8_ED25519 = Buffer.from("302e020100300506032b657004220420", "hex");
 
 export async function loadOrCreateActiveKey(config) {
   const keyDir = path.join(config.dataDir, "keys");
@@ -33,9 +34,9 @@ export async function loadOrCreateActiveKey(config) {
 
   // Pick the newest by created_at in the file.
   const records = existing
-    .map((p) => readKeyFile(p))
+    .map((p) => migrateKeyFile(p))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const newest = records[0];
+  const newest = materialize(records[0].path, records[0]);
 
   const ageDays =
     (Date.now() - Date.parse(newest.createdAt)) / 86_400_000;
@@ -63,7 +64,6 @@ export function generateAndPersistKey(config) {
     algorithm: "Ed25519",
     createdAt,
     publicKeyHex,
-    secretKeyHex: Buffer.from(pair.secretKey).toString("hex"),
   };
 
   const outPath = path.join(
@@ -71,9 +71,10 @@ export function generateAndPersistKey(config) {
     "keys",
     `${KEY_FILE_PREFIX}${fingerprint}.json`
   );
-  fs.writeFileSync(outPath, JSON.stringify(record, null, 2), { mode: 0o600 });
+  storePrivateKey(outPath, Buffer.from(pair.secretKey).subarray(0, 32), record);
+  fs.writeFileSync(outPath, JSON.stringify(record, null, 2), { mode: 0o600, flag: "wx" });
 
-  return materialize(record);
+  return materialize(outPath, record);
 }
 
 function listKeyFiles(dir) {
@@ -105,13 +106,54 @@ export function listPublicKeys(config) {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-function readKeyFile(p) {
-  const raw = JSON.parse(fs.readFileSync(p, "utf8"));
-  return materialize(raw);
+function passphrase() {
+  const secret = process.env.BEACON_KEYSTORE_PASSPHRASE;
+  if (!secret) throw new Error("BEACON_KEYSTORE_PASSPHRASE is required for Beacon signing keys");
+  return secret;
 }
 
-function materialize(record) {
+function privatePath(p) {
+  return p.replace(/\.json$/, ".pem");
+}
+
+function storePrivateKey(p, seed, record) {
+  if (!fs.existsSync(privatePath(p))) {
+    const key = crypto.createPrivateKey({
+      key: Buffer.concat([PKCS8_ED25519, seed]), format: "der", type: "pkcs8",
+    });
+    const pem = key.export({ format: "pem", type: "pkcs8", cipher: "aes-256-cbc", passphrase: passphrase() });
+    fs.writeFileSync(privatePath(p), pem, { mode: 0o600, flag: "wx" });
+  }
+  materialize(p, record);
+}
+
+function migrateKeyFile(p) {
+  const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+  if (Object.hasOwn(raw, "secretKeyHex")) {
+    const { secretKeyHex, ...publicRecord } = raw;
+    if (typeof secretKeyHex !== "string" || !/^[0-9a-f]{128}$/i.test(secretKeyHex)) {
+      throw new Error("Invalid legacy Beacon private key");
+    }
+    storePrivateKey(p, Buffer.from(secretKeyHex, "hex").subarray(0, 32), publicRecord);
+    const next = p + ".public";
+    fs.writeFileSync(next, JSON.stringify(publicRecord, null, 2), { mode: 0o600, flag: "wx" });
+    fs.renameSync(next, p);
+    return { ...publicRecord, path: p };
+  }
+  return { ...raw, path: p };
+}
+
+function materialize(p, record) {
   const publicKey = Buffer.from(record.publicKeyHex, "hex");
+  const pem = fs.readFileSync(privatePath(p), "utf8");
+  if (!pem.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----")) {
+    throw new Error("Expected an encrypted Beacon private key");
+  }
+  const key = crypto.createPrivateKey({ key: pem, passphrase: passphrase() });
+  if (key.asymmetricKeyType !== "ed25519" ||
+      !crypto.createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32).equals(publicKey)) {
+    throw new Error("Beacon private key does not match its public key metadata");
+  }
   return {
     fingerprint: record.fingerprint,
     keyFpr: sshFingerprint(publicKey),
@@ -119,7 +161,7 @@ function materialize(record) {
     createdAt: record.createdAt,
     publicKeyHex: record.publicKeyHex,
     publicKey,
-    secretKey: Buffer.from(record.secretKeyHex, "hex"),
+    secretKey: Buffer.concat([key.export({ format: "der", type: "pkcs8" }).subarray(-32), publicKey]),
   };
 }
 
@@ -162,5 +204,6 @@ export function sign(secretKey, messageBytes) {
 
 export function verify(publicKey, messageBytes, signatureB64) {
   const sig = Buffer.from(signatureB64, "base64");
-  return nacl.sign.detached.verify(messageBytes, sig, publicKey);
+  return sig.length === 64 && sig.toString("base64") === signatureB64 &&
+    nacl.sign.detached.verify(messageBytes, sig, publicKey);
 }

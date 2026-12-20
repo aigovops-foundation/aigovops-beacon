@@ -26,10 +26,12 @@ async function refresh() {
     return;
   }
   ul.innerHTML = recent
-    .map(
-      (r) =>
-        `<li><span class="host">${r.host}</span><span class="ts">${fmtTs(r.ts)}</span></li>`
-    )
+    .map((r) => {
+      const signingStatus = r.signature_status === "signed" || r.signature_status === "unsigned"
+        ? r.signature_status
+        : "unknown";
+      return `<li><span class="host">${r.host}</span><span class="muted">${signingStatus}</span><span class="ts">${fmtTs(r.ts)}</span></li>`;
+    })
     .join("");
 }
 

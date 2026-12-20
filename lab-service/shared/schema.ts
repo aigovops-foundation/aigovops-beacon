@@ -37,7 +37,7 @@ import { z } from "zod";
  * A training tenant. Two exist in the live lab, both fictional-by-design:
  * `aigovops-foundation` and `beacon-foundation-inc` (see server/seed.ts).
  *
- * `signingPrivateKey` never leaves the server — `/api/status` projects only
+ * The private key lives in the encrypted keystore — `/api/status` projects only
  * `signingPublicKey` (as `publicKey`) and `keyFingerprint`. Receipts are signed per tenant so a
  * trainee can verify that the receipt they just produced carries THEIR tenant's key and not the
  * lab's, which is the whole pedagogical point.
@@ -49,7 +49,6 @@ export const tenants = sqliteTable("tenants", {
   ein: text("ein").notNull().default(""),
   keyFingerprint: text("key_fingerprint").notNull(),
   signingPublicKey: text("signing_public_key").notNull(),
-  signingPrivateKey: text("signing_private_key").notNull(),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
 });
 

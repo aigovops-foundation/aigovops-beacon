@@ -7,7 +7,7 @@ Omni DigitalOcean droplet next to the Community platform. One hosting bill, one 
 
 | Piece | Where |
 |---|---|
-| Compose project | `/opt/beacon-lab/compose.yml` (mode 600; holds the env, including `ADMIN_PASSWORD`, `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`) |
+| Compose project | `/opt/beacon-lab/compose.yml` (mode 600; inject `ADMIN_PASSWORD`, the `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` pair, `BEACON_KEYSTORE_PASSPHRASE`, and `CORS_ALLOWED_ORIGINS`) |
 | Source checkout | `/opt/beacon-lab/aigovops-beacon/` (shallow clone of this repo; image built from `lab-service/`) |
 | Data | `/opt/beacon-lab/data/` → mounted at `/data` in the container (`lab.db` + `-wal`/`-shm`, copied from the Fly volume at the move) |
 | Listener | container port 5000 published on `127.0.0.1:5000` only |

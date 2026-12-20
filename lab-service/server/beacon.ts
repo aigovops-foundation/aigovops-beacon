@@ -29,6 +29,7 @@ import crypto from "node:crypto";
 // @ts-expect-error — vendored JS from the engine, kept byte-identical on purpose (see above).
 import { canonicalize } from "@shared/canonical.js";
 import { ulid } from "./crypto.js";
+import { loadTenantKey } from "./tenantKeys.js";
 import { storage, db, _internal } from "./storage.js";
 import type { InventoryItem, Receipt, Tenant } from "@shared/schema";
 
@@ -278,11 +279,7 @@ export function buildAndSignReceipt(input: ReceiptInput): Receipt {
   };
 
   const canonicalBytes = Buffer.from(canonicalize(base), "utf8");
-  const privateKey = crypto.createPrivateKey({
-    key: Buffer.from(tenant.signingPrivateKey, "base64"),
-    format: "der",
-    type: "pkcs8",
-  });
+  const privateKey = loadTenantKey(tenant.id, tenant.signingPublicKey);
   // Ed25519 in node:crypto takes a null algorithm — the curve implies SHA-512 internally.
   const signature = crypto.sign(null, canonicalBytes, privateKey).toString("base64");
 
@@ -392,11 +389,7 @@ export function buildBundle(tenantId: string, sessionId: string, receiptIds: str
   const canonicalBytes = Buffer.from(canonicalize(manifest), "utf8");
   const digest = `sha256:${crypto.createHash("sha256").update(canonicalBytes).digest("hex")}`;
 
-  const privateKey = crypto.createPrivateKey({
-    key: Buffer.from(tenant.signingPrivateKey, "base64"),
-    format: "der",
-    type: "pkcs8",
-  });
+  const privateKey = loadTenantKey(tenant.id, tenant.signingPublicKey);
   const signature = crypto.sign(null, canonicalBytes, privateKey).toString("base64");
 
   const row: Bundle = {

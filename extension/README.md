@@ -60,15 +60,14 @@ Push these policies via Group Policy, Workspace Admin, Intune, or JAMF:
   "host_hash": "sha256:9a3f...e1",
   "content_hash": "sha256:5b8c...4d",
   "counter": 481723,
+  "signature_status": "signed",
   "sig": "ecdsa-p256:..."
 }
 ```
 
 ## Signing key
 
-Per-install ECDSA P-256 keypair (Ed25519 in v2.3 — needs a small WASM blob, deferred).
-Private key: stored in `chrome.storage.local`, never leaves the browser.
-Public key: sent on first receipt and enrolled in Beacon's key registry.
+Extension events are outside the Beacon profile and are not records in the OVERT evidence format. The extension's local P-256 signature covers its own JSON encoding, not RFC 8785. New private keys are non-extractable Web Crypto keys held in IndexedDB. The extension removes legacy exportable key material from local storage. If signing fails, the event reports `"signature_status": "unsigned"` and omits `sig`.
 
 ## Icons
 

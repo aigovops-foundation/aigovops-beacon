@@ -59,7 +59,7 @@ def _make_runtime_receipt(sk: Ed25519PrivateKey, event_type: str = "inference.ob
     sig = sk.sign(canon)
     body["signature"] = {
         "alg": "ed25519",
-        "key_fpr": "test",
+        "key_fpr": _node_hex_fingerprint(sk),
         "sig_b64": base64.b64encode(sig).decode(),
         "canonical_form": "json/c14n-rfc8785",
     }
@@ -377,6 +377,54 @@ def test_bundle_catches_a_tampered_receipt(tmp_path: Path) -> None:
     assert verify_main([str(bundle), "--quiet"]) == 1
 
 
+@pytest.mark.parametrize(("field", "value", "error"), [
+    ("key_fpr", "unknown", "no public key"),
+    ("canonical_form", "", "unsupported canonical_form"),
+    ("alg", "unknown", "unsupported alg"),
+])
+def test_bundle_rejects_unsupported_signature_metadata(tmp_path, field, value, error):
+    sk = Ed25519PrivateKey.generate()
+    receipt = _node_dialect_receipt(sk)
+    receipt["signature"][field] = value
+    bundle = _make_bundle(tmp_path, {"2026-07-30.ndjson": [receipt]}, keys=[sk])
+    result = bv.verify_bundle(bundle)
+    assert not result["ok"]
+    assert result["verified"] == 0
+    assert any(error in item for item in result["errors"])
+
+
+def test_bundle_signed_manifest_and_out_of_band_key(tmp_path):
+    sk = Ed25519PrivateKey.generate()
+    receipt = _node_dialect_receipt(sk)
+    bundle = _make_bundle(tmp_path, {"2026-07-30.ndjson": [receipt]}, keys=[sk])
+    manifest_path = bundle / "manifest.json"
+    digest_path = bundle / "manifest.sha256"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["manifest_signature"] = "Ed25519"
+    manifest["active_key_fingerprint"] = receipt["signature"]["key_fpr"]
+    raw = json.dumps(manifest).encode()
+    manifest_path.write_bytes(raw)
+    digest_path.write_text(hashlib.sha256(raw).hexdigest())
+    sig_path = bundle / "manifest.sig"
+    sig_path.write_bytes(base64.b64encode(sk.sign(raw)))
+    result = bv.verify_bundle(bundle)
+    assert result["ok"]
+    assert result["key_trust"] == "self_asserted"
+    assert result["manifest"]["signature"] == "valid"
+    pem = tmp_path / "out-of-band.pem"
+    for key, ok in [(sk, True), (Ed25519PrivateKey.generate(), False)]:
+        pem.write_bytes(_pem_from_private(key))
+        result = bv.verify_bundle(bundle, extra_key=pem)
+        assert result["ok"] is ok
+        assert result["key_trust"] == "externally_supplied"
+    tampered = raw + b" "
+    manifest_path.write_bytes(tampered)
+    digest_path.write_text(hashlib.sha256(tampered).hexdigest())
+    assert bv.verify_bundle(bundle)["manifest"]["signature"] == "invalid"
+    sig_path.unlink()
+    assert not bv.verify_bundle(bundle)["ok"]
+
+
 def test_bundle_catches_a_receipt_removed_after_export(tmp_path: Path) -> None:
     """Dropping a receipt must not silently shrink a clean-looking bundle."""
     sk = Ed25519PrivateKey.generate()
@@ -499,6 +547,17 @@ def test_pure_ed25519_agrees_with_cryptography_on_random_messages() -> None:
     # Malformed inputs are rejected, never raised.
     assert bv._pure_ed25519_verify(b"short", b"m", b"x" * 64) is False
     assert bv._pure_ed25519_verify(raw_pub, b"m", b"too-short") is False
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_ed25519_rejects_small_order_inputs(monkeypatch, native):
+    monkeypatch.setattr(bv, "_HAVE_CRYPTOGRAPHY", native)
+    pub_hex, msg_hex, sig_hex = _RFC8032_VECTORS[0]
+    pub, msg, sig = (bytes.fromhex(x) for x in (pub_hex, msg_hex, sig_hex))
+    identity = bytes([1]) + bytes(31)
+    assert bv._verify_signature(pub, msg, sig)
+    assert not bv._verify_signature(identity, msg, sig)
+    assert not bv._verify_signature(pub, msg, identity + sig[32:])
 
 
 def test_bundle_verifies_with_cryptography_unavailable(tmp_path, monkeypatch) -> None:

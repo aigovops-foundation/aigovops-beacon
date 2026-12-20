@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { canonicalize } from "../lib/canonical.js";
-import { verify, listPublicKeys, fingerprintSpellings } from "./keys.js";
+import { sign, verify, listPublicKeys, fingerprintSpellings } from "./keys.js";
 
 export function createExportService(ctx) {
   const { config, db, activeKey } = ctx;
@@ -127,6 +127,7 @@ export function createExportService(ctx) {
         active_key_fingerprint: activeKey.fingerprint,
         public_key_fingerprints: keys.map((k) => k.fingerprint),
         signing_algorithm: activeKey.algorithm,
+        manifest_signature: "Ed25519",
         canonical_form: config.signing.canonicalForm,
         receipt_files: receiptCounts,
         verification: verifyReport,
@@ -142,6 +143,10 @@ export function createExportService(ctx) {
       const manifestJson = JSON.stringify(manifest, null, 2);
       const manifestSha = sha256Hex(Buffer.from(manifestJson, "utf8"));
       fs.writeFileSync(path.join(bundleDir, "manifest.json"), manifestJson);
+      fs.writeFileSync(
+        path.join(bundleDir, "manifest.sig"),
+        sign(activeKey.secretKey, Buffer.from(manifestJson)) + "\n"
+      );
       fs.writeFileSync(
         path.join(bundleDir, "manifest.sha256"),
         `${manifestSha}  manifest.json\n`
@@ -170,20 +175,17 @@ export function createExportService(ctx) {
 // Each receipt is checked against the key named by its own
 // `signature.key_fpr`, not against whichever key happens to be active. A
 // bundle whose range spans a rotation is the normal case, not an edge case.
-function verifyBundle(bundleDir, keys) {
+export function verifyBundle(bundleDir, keys) {
   // Index under EVERY spelling. Receipts written before schema_version 1.1.0
   // name the key by its 16-hex fingerprint; receipts written after name it by
   // the SSH-style one. A bundle whose range spans that upgrade contains both,
-  // and indexing only one silently falls through to the single-key path — or,
-  // in a bundle that also spans a key rotation, to a verification failure that
-  // has nothing to do with its signatures.
+  // and indexing only one would reject correctly signed receipts.
   const byFingerprint = new Map();
   for (const k of keys) {
     for (const spelling of fingerprintSpellings(k.publicKey)) {
       byFingerprint.set(spelling, k.publicKey);
     }
   }
-  const onlyKey = keys.length === 1 ? keys[0].publicKey : null;
   const receiptDir = path.join(bundleDir, "receipts");
   let ok = 0;
   let bad = 0;
@@ -196,11 +198,13 @@ function verifyBundle(bundleDir, keys) {
     for (const line of lines) {
       const r = JSON.parse(line);
       const { signature, ...rest } = r;
-      const publicKey =
-        byFingerprint.get(signature?.key_fpr) || onlyKey || null;
+      const publicKey = byFingerprint.get(signature?.key_fpr);
       const canonicalBytes = Buffer.from(canonicalize(rest), "utf8");
       const v =
-        publicKey != null &&
+        publicKey && typeof signature.sig_b64 === "string" &&
+        typeof signature.alg === "string" && signature.alg.toLowerCase() === "ed25519" &&
+        typeof signature.canonical_form === "string" &&
+        ["json/c14n-rfc8785", "rfc8785", "json/rfc8785"].includes(signature.canonical_form.toLowerCase()) &&
         verify(publicKey, canonicalBytes, signature.sig_b64);
       if (v) ok++;
       else {
@@ -289,11 +293,13 @@ const VERIFY_STEPS_TAIL = `## What the verifier checked
    canonicalized per RFC 8785 (JCS), and the Ed25519 signature in
    \`signature.sig_b64\` is checked against the public key named by that
    receipt's own \`signature.key_fpr\` in \`public_keys/\`.
-3. **Nothing was dropped** — the receipt counts declared in the manifest match
-   the files actually present.
+3. **Receipt counts match the manifest** — this does not establish completeness
+   of the original log or its timestamps.
 4. **No duplicate receipt IDs.**
 
 Anything it could not check, it says out loud rather than passing quietly.
+Bundle public keys are self-asserted. Supply an out-of-band key with
+\`--public-key /path/to/trusted.pem\` to replace them and authenticate the signer.
 
 ## If it fails
 

@@ -56,10 +56,12 @@ export function createReceiptService(ctx) {
         base.result = partial.result ?? null;
       }
       if (partial.prompt != null) {
-        base.prompt_hash = sha256Hex(String(partial.prompt));
+        base.commitment_scheme = "hmac-sha256";
+        base.prompt_hash = contentCommitment("prompt", String(partial.prompt));
       }
       if (partial.result != null) {
-        base.result_hash = sha256Hex(String(partial.result));
+        base.commitment_scheme = "hmac-sha256";
+        base.result_hash = contentCommitment("result", String(partial.result));
       }
 
       // Canonicalize *before* attaching the signature block.
@@ -159,8 +161,13 @@ export function createReceiptService(ctx) {
   };
 }
 
-function sha256Hex(s) {
-  return crypto.createHash("sha256").update(s, "utf8").digest("hex");
+function contentCommitment(field, content) {
+  const key = process.env.BEACON_COMMITMENT_KEY_HEX;
+  if (!key || !/^[0-9a-f]{64}$/i.test(key)) {
+    throw new Error("BEACON_COMMITMENT_KEY_HEX must contain a 32-byte hexadecimal deployer key");
+  }
+  return crypto.createHmac("sha256", Buffer.from(key, "hex"))
+    .update(field + "\0").update(content, "utf8").digest("hex");
 }
 
 function readReceiptAt(filePath, byteOffset) {

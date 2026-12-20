@@ -14,10 +14,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { storeTenantKey } from "./tenantKeys.js";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lab-beacon-test-"));
 process.env.BEACON_DATA_DIR = TMP;
 process.env.BEACON_DB_PATH = path.join(TMP, "test.db");
+process.env.BEACON_KEYSTORE_PASSPHRASE = "synthetic-lab-test-passphrase";
 
 const { storage, db, _internal } = await import("./storage.js");
 const {
@@ -32,16 +34,16 @@ const TENANT = "aigovops-foundation";
 function makeTenantKeys() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
   const pub = publicKey.export({ format: "der", type: "spki" }) as Buffer;
-  const priv = privateKey.export({ format: "der", type: "pkcs8" }) as Buffer;
   const fpr = "ed25519:" + crypto.createHash("sha256").update(pub).digest("hex").slice(0, 16);
-  return { pub: pub.toString("base64"), priv: priv.toString("base64"), fpr };
+  return { pub: pub.toString("base64"), priv: privateKey, fpr };
 }
 
 before(() => {
   const k = makeTenantKeys();
+  storeTenantKey(TENANT, k.priv, k.pub);
   db.insert(tenants).values({
     id: TENANT, name: "AIGovOps Foundation", description: "", ein: "99-0000001",
-    keyFingerprint: k.fpr, signingPublicKey: k.pub, signingPrivateKey: k.priv, createdAt: new Date(),
+    keyFingerprint: k.fpr, signingPublicKey: k.pub, createdAt: new Date(),
   }).onConflictDoNothing().run();
 });
 

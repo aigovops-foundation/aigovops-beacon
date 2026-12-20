@@ -12,3 +12,4 @@ dist/
 
 # AiGovOps Foundation audit logger — private key NEVER committed
 audit/keys/private-key.pem
+audit/keys/private-key-*.pem
