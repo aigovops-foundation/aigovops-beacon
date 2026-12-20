@@ -12,7 +12,7 @@ This page exists so that operators, auditors, and contributors can find the broa
 | [aigovops-Replay](https://github.com/aigovops-foundation/aigovops-Replay) | Receipt-verification tooling. | Reads Beacon's NDJSON audit logs and replays them against captured fixtures. |
 | [aigovops-foundation-os](https://github.com/aigovops-foundation/aigovops-foundation-os) | Policy + Gate-Decision-Record schemas. | Gate schema is wire-compatible with Beacon's `gate.evaluated` event. |
 | [aigovops-prompt-studio](https://github.com/aigovops-foundation/aigovops-prompt-studio) | Prompt-level audit and curation. | Emits Beacon-compatible receipts for prompt evaluations. |
-| [webhook-sentinel](https://github.com/bobrapp/webhook-sentinel) | PR-review trust gating. | Consumes Beacon receipts to gate code-review approvals. |
+| [webhook-sentinel](https://github.com/aigovops-foundation/webhook-sentinel) | PR-review trust gating. | Consumes Beacon receipts to gate code-review approvals. |
 
 ## External standards Beacon implements
 
