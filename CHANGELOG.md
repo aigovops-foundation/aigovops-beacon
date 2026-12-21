@@ -45,10 +45,11 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 - **Beacon Lab front page.** `lab-service` now serves the lab's own web app at `/`
   (sign-in, demo launch, trainee lab, admin console), so the "Launch live lab"
   link and `docs/USING_LIVE_LAB.md` lead to the app instead of `Cannot GET /`.
-  The app is vendored already built in `lab-service/web/`, with its API prefix
-  put back so it calls `/api/...` on its own host; the build copies it to the
-  web root. Takes effect on the live lab at its next rebuild
-  (`lab-service/docs/deploy-droplet.md`).
+  The app is vendored already built in `lab-service/web/`, with a short, listed
+  set of text substitutions so it works against this server's responses (API
+  path, bundle digest, checklist findings, verification result, invite tokens);
+  the build copies it to the web root. Takes effect on the live lab at its next
+  rebuild (`lab-service/docs/deploy-droplet.md`).
 - `server/src/services/checklists.js`: `countItems` iterated a generator with
   `.length` and always returned `undefined`; it now counts items correctly.
 - `server/src/routes/index.js`: `/receipts` and `/inventory` now validate that
