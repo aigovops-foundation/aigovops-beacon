@@ -78,6 +78,23 @@ async function buildAll() {
     await cp(`edge/${dir}`, `dist/public/${dir}`, { recursive: true });
     console.log(`copied edge/${dir} -> dist/public/${dir}`);
   }
+
+  // Copy the lab's web app (web/) to the ROOT of the static tree, so Express serves it at `/`
+  // and /api/status reports its bundle hash (routes.ts reads dist/public/index.html).
+  // web/ is the built client, vendored — see web/README.md for why there is no source to build.
+  // Same rule as above: a missing web/ is skippable (the service then runs API-only), a failed
+  // copy is not.
+  const hasWeb = await access("web/index.html").then(() => true, () => false);
+  if (!hasWeb) {
+    console.log("no web/index.html — skipping web app copy (API-only build)");
+  } else {
+    await cp("web", "dist/public", {
+      recursive: true,
+      // The README explains the folder to maintainers; it is not part of the site.
+      filter: (src) => !src.endsWith("README.md"),
+    });
+    console.log("copied web -> dist/public");
+  }
 }
 
 buildAll().catch((err) => {
