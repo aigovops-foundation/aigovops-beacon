@@ -5,15 +5,16 @@
  * branch dynamically imports ./vite instead).
  *
  * WHAT IT SERVES. `script/build.ts` writes the server bundle to `dist/index.cjs` and copies
- * `edge/components` to `dist/public/components` (and `edge/vendor` to `dist/public/vendor`), so
- * `dist/public` is the web root.
+ * `edge/components` to `dist/public/components` (and `edge/vendor` to `dist/public/vendor`), and
+ * the lab's web app from `web/` to the root of `dist/public`, so `dist/public` is the web root.
  *
- * THE CLIENT MAY NOT EXIST, AND THAT IS FINE. The rebuild deliberately does not restore the
- * original React client — the estate's lab pages live on GitHub Pages (`docs/lab.html`,
- * `docs/lab-100.html`) and talk to this service purely as an API, loading their web components
- * from their own origin. So `dist/public` will usually contain only `components/`, with no
- * index.html. This module therefore has to degrade rather than crash: a missing web root is the
- * expected state, not an error.
+ * THE CLIENT MAY NOT EXIST, AND THAT IS FINE. The 2026-08 rebuild did not restore the original
+ * React client, and from then until 2026-12 this service ran API-only: the estate's lab pages on
+ * GitHub Pages (`docs/lab.html`, `docs/lab-100.html`) use it purely as an API and load their web
+ * components from their own origin. The built client is vendored in `web/` since 2026-12 (see
+ * web/README.md), so a normal build now has an index.html — but a build without `web/` is still a
+ * supported shape. This module therefore has to degrade rather than crash: a missing web root, or
+ * one with no index.html, means "API only", not an error.
  */
 
 import fs from "node:fs";
@@ -36,7 +37,8 @@ export function serveStatic(app: Express): void {
     // refuses to boot because it has no UI would be a worse failure than a missing page.
     console.warn(
       `[static] no web root at ${publicDir} — serving API only. ` +
-      "This is normal: the lab UI is hosted on GitHub Pages and uses this service as an API.",
+      "The GitHub Pages lab pages still work (they use this service as an API); " +
+      "the lab's own web app at / needs a build that includes web/.",
     );
     app.use("/api/*splat", (_req, _res, next) => next());
     return;

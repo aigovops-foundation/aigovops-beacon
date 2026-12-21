@@ -172,8 +172,9 @@ app.use((req, res, next) => {
 
   // Static assets last, so the catch-all cannot shadow an API route.
   //
-  // There is no client build in this repo and no vite dev server: the Lab's UI is the set of web
-  // components in edge/components/, loaded by the GitHub Pages site from this origin. The
+  // There is no client build step in this repo and no vite dev server. The Lab has two UIs: the
+  // web components in edge/components/, loaded by the GitHub Pages site, and the lab's own web
+  // app, vendored already built in web/ and copied to the web root by script/build.ts. The
   // scaffold this service grew out of branched to `setupVite()` in development; that module never
   // existed here, so `npm run dev` could not start at all. serveStatic() degrades to an API-only
   // server when there is no web root, which is the correct behaviour for both modes.

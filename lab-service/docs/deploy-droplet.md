@@ -45,7 +45,9 @@ curl -s -X POST http://127.0.0.1:5000/api/admin/rotate-password -H "authorizatio
 ## Checks that prove it is up
 
 - `curl -sI https://beacon-lab.aigovops-foundation.com/api/status` → `HTTP/2 200`, `server: cloudflare`.
-- `GET /` returns 404 — the Express app has no root route; that is normal, not an outage.
+- `GET /` returns the lab's web app (200, HTML) on any image built since `web/` was added
+  (2026-12). An older image answers `Cannot GET /` (404) there — not an outage, but it is the
+  cue to run the upgrade above. `/api/status` then also reports a non-empty `bundleHash`.
 - CORS preflight from `https://aigovops-foundation.github.io` → 204 with `access-control-allow-origin` set
   (the public `docs/lab.html` talks to this API cross-origin).
 - The Library's estate uptime lane probes `/api/status` every 30 minutes and opens an issue on a flip.
